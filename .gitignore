@@ -1,0 +1,6 @@
+# Dados pessoais: nunca enviar
+*.pdf
+
+.env*
+.vercel
+node_modules
