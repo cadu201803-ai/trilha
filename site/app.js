@@ -47,6 +47,29 @@
       d.oncancel = e => { e.preventDefault(); end(false); }; d.showModal();
     });
   }
+  /* ---------- imagem para os stories ---------- */
+  let shot = null, dark = false;
+  const canShare = () => { const d = S.days[S.date], s = d && sessionOf(d); return !!s && (d.frac || 0) >= L.MIN_FRAC; };
+  const shareBtn = () => canShare() ? '<button class="cta" id="sharebtn" data-act="share">Criar imagem para os stories</button>' : '';
+  const burned = () => { const d = S.days[S.date]; return L.burn(S.profile, sessionOf(d), d, week(), stat.cur || S.profile.start_weight); };
+  async function drawShare() {
+    const no = L.workoutNo(S.profile, S.days, S.date), b = burned(), rise = relief();
+    const canvas = await Share.draw({ ...no, kcal: b.kcal, dark, rise: t => rise(t * S.profile.weeks) });
+    const img = $('#shareimg'), url = canvas.toDataURL('image/png'); if (!img) return;
+    shot = new File([Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0))], `trilha-treino-${no.n}.png`, { type: 'image/png' });
+    img.src = url; img.alt = `Treino ${no.n}${no.total ? ` de ${no.total}` : ''}, cerca de ${b.kcal} calorias`;
+    document.querySelectorAll('#share [data-ready]').forEach(e => { e.disabled = false; });
+  }
+  async function openShare() {
+    if (!canShare()) return; const d = $('#share'), files = [new File([''], 'a.png', { type: 'image/png' })]; shot = null;
+    d.innerHTML = `<h2 id="sharet">Treino feito! Poste nos stories</h2><div class="shot${dark ? ' lightbg' : ''}"><img id="shareimg" alt=""></div>
+    <div class="mins"><b>Cor do texto</b><div class="seg" role="group" aria-label="Cor do texto">${[['', 'Branco'], ['1', 'Preto']].map(([v, n]) => `<button data-act="shareink" data-v="${v}" aria-pressed="${dark === !!v}">${n}</button>`).join('')}</div></div>
+    <label class="mins">Tempo de treino<span class="in"><input id="mins" data-mins inputmode="numeric" value="${burned().min}"> min</span></label><p class="hint">As calorias são uma estimativa pelo tempo e pelo seu peso. Ajuste o tempo para chegar mais perto do real.</p>
+    <div class="qnav">${navigator.canShare?.({ files }) ? '<button class="cta" data-act="sendimg" data-ready disabled>Compartilhar</button>' : ''}${window.ClipboardItem && navigator.clipboard?.write ? '<button class="ghost" data-act="copyimg" data-ready disabled>Copiar</button>' : ''}<button class="ghost" data-act="saveimg" data-ready disabled>Baixar</button></div>
+    <p class="hint">O fundo é transparente. No Instagram, abra a foto do story e cole a imagem copiada por cima.</p><button class="link" data-act="closeshare">Fechar</button>`;
+    if (!d.open) d.showModal();
+    try { await drawShare(); } catch (e) { console.error(e); toast('Não consegui criar a imagem. Tente de novo.'); }
+  }
   let crowning = false;
   async function crown() {
     if (crowning || !stat?.reached || S.profile.crowned) return false; crowning = true;
@@ -60,15 +83,19 @@
   }
 
   /* ---------- mapa ---------- */
-  function mapSvg(W) {
-    const p = S.profile, N = p.weeks, H = W < 600 ? 250 : 330, px = W < 600 ? 22 : 56, foot = 46;
+  // Altura da trilha (0 a 1) na semana t. O mapa e a imagem dos stories usam o mesmo relevo.
+  function relief() {
+    const p = S.profile, N = p.weeks;
     const slope = i => { const f = L.phaseOf(p, i); if (!f) return 1 + 0.55 * Math.sin(i * 1.7); return i === N ? 0.9 : { ramp: 0.55, full: 1.05, deload: 0.04, over: 1.25 }[f.mode]; };
     const h = [0]; for (let i = 1; i <= N; i++) h.push(h[i - 1] + slope(i));
-    const X = i => px + (W - 2 * px) * i / N, base = H - foot - 26, Y = v => base - v / h[N] * (base - 62);
-    const at = t => {
+    return t => {
       const i = Math.min(N - 1, Math.floor(t)), u = t - i, g = k => h[Math.max(0, Math.min(N, k))], a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2);
-      return [X(t), Y(0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u * u * u))];
+      return 0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u * u * u) / h[N];
     };
+  }
+  function mapSvg(W) {
+    const p = S.profile, N = p.weeks, H = W < 600 ? 250 : 330, px = W < 600 ? 22 : 56, foot = 46;
+    const X = i => px + (W - 2 * px) * i / N, base = H - foot - 26, rise = relief(), at = t => [X(t), base - rise(t) * (base - 62)];
     const pts = (to, off = 0, k = 1) => { const r = [], n = Math.max(2, Math.ceil(to * 12)); for (let j = 0; j <= n; j++) { const [x, y] = at(to * j / n); r.push(`${x.toFixed(1)},${(base - (base - y) * k + off).toFixed(1)}`); } return r; };
     const line = (a) => 'M' + a.join('L');
     const ridge = pts(N), y0 = ridge[0].split(',')[1], y1 = ridge.at(-1).split(',')[1];
@@ -193,7 +220,7 @@
     return `<section class="hero"><div id="map"></div></section><main><p class="phase">${esc(info)}</p><section id="hud">${bars()}</section>${strip()}
     <div class="cols"><section><div class="row"><h2>${ses ? `Treino ${esc(ses.id)}: ${esc(ses.name)}` : 'Dia de descanso'}</h2><b id="pct">${ses ? Math.round((d.frac || 0) * 100) + '%' : ''}</b></div>
     ${p.plan.sessions.length ? `<label class="pick">Treino do dia <select id="pick" data-pick>${p.plan.sessions.map(s => `<option value="${esc(s.id)}" ${ses?.id === s.id ? 'selected' : ''}>${esc(s.id)}: ${esc(s.name)}</option>`).join('')}<option value="none" ${ses ? '' : 'selected'}>Descanso</option></select></label>` : `<p>Sua ficha ainda está vazia. Responda algumas perguntas e a Trilha monta um treino para você.</p><button class="cta" data-act="tab" data-v="montar">Montar meu treino</button>`}
-    ${ses ? `<p class="hint">Aqueça 8 minutos antes de começar. O treino conta no mapa a partir de 70% das séries.${ses.note ? ' ' + esc(ses.note) : ''}</p><ol class="exs">${ses.exercises.map((e, i) => exercise(e, i, d, w)).join('')}</ol>` : p.plan.sessions.length ? '<p>Descansar também é progresso. Uma caminhada leve ajuda, e seus registros mantêm a sequência.</p>' : ''}</section>
+    ${ses ? `<p class="hint">Aqueça 8 minutos antes de começar. O treino conta no mapa a partir de 70% das séries.${ses.note ? ' ' + esc(ses.note) : ''}</p>${shareBtn()}<ol class="exs">${ses.exercises.map((e, i) => exercise(e, i, d, w)).join('')}</ol>` : p.plan.sessions.length ? '<p>Descansar também é progresso. Uma caminhada leve ajuda, e seus registros mantêm a sequência.</p>' : ''}</section>
     <section><h2>Registro do dia</h2><div class="habits"><div class="habit"><label for="h_weight">Peso em jejum</label><div class="in"><input id="h_weight" data-day="weight" inputmode="decimal" value="${val(d.weight)}"><span>kg</span></div><small>+10 XP</small></div><div class="habit"><label for="h_waist">Cintura</label><div class="in"><input id="h_waist" data-day="waist" inputmode="decimal" value="${val(d.waist)}"><span>cm</span></div><small>1 vez por semana</small></div>${L.activeHabits(p).map(habit).join('')}</div>
     <h3>Dor, de 0 a 10</h3>${(p.plan.pain || ['Dor articular']).map((a, i) => `<label class="pain" for="p${i}"><span>${esc(a)}</span><input id="p${i}" type="range" min="0" max="10" data-pain="${esc(a)}" value="${d.pain?.[a] ?? 0}"><output>${d.pain?.[a] ?? '–'}</output></label>`).join('')}<div id="light">${painMsg(d)}</div>
     <label class="notes">Anotações<textarea id="notes" data-notes maxlength="1000" rows="3">${esc(d.notes)}</textarea></label></section></div></main>`;
@@ -367,7 +394,7 @@
     day(b) { S.date = b.dataset.v; S.open = null; render(); }, open(b) { const i = +b.dataset.i; S.open = S.open === i ? null : i; render(); },
     water() { change(d => { d.water = Math.min(15, Math.round(((d.water || 0) + 0.25) * 100) / 100); }); $('#h_water').value = val(S.days[S.date].water); },
     set(b) {
-      const i = +b.dataset.i, j = +b.dataset.j; let on, ex, all;
+      const i = +b.dataset.i, j = +b.dataset.j, was = S.days[S.date]?.frac || 0; let on, ex, all;
       change(d => {
         const s = sessionOf(d); d.session = s.id; ex = s.exercises[i]; const a = (d.sets ||= {})[ex.name] ||= []; for (let k = 0; k <= j; k++) a[k] ||= {};
         on = a[j].ok = !a[j].ok; if (on && a[j].kg == null) { const l = L.lastTime(S.days, ex.name, S.date), k = j && a[j - 1].kg || l?.sets[Math.min(j, l.sets.length - 1)].kg; if (k) a[j].kg = k; }
@@ -375,9 +402,17 @@
         const n = L.setsFor(S.profile, ex, i, week()); all = a.slice(0, n).filter(x => x?.ok).length >= n;
       });
       if (on && all) { const s = sessionOf(S.days[S.date]); S.open = i + 1 < s.exercises.length ? i + 1 : null; }
-      if (on && S.date === L.today()) rest(ex.rest); render();
+      const full = S.days[S.date].frac >= 0.999;
+      if (full) rest(0); else if (on && S.date === L.today()) rest(ex.rest); render();
+      // Se uma comemoração já abriu, o botão no treino continua disponível.
+      if (full && was < 0.999 && !crowning && !$('#party').open) openShare();
     },
     skip(b) { change(d => { const s = sessionOf(d); d.session = s.id; const n = s.exercises[+b.dataset.i].name; d.skip ||= {}; if (d.skip[n]) delete d.skip[n]; else d.skip[n] = true; }); render(); },
+    shareink(b) { dark = !!b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); $('.shot').classList.toggle('lightbg', dark); drawShare().catch(console.error); },
+    share: openShare, closeshare() { $('#share').close(); },
+    async sendimg() { try { await navigator.share({ files: [shot] }); } catch (e) { if (e.name !== 'AbortError') toast('Não consegui compartilhar. Use Baixar.'); } },
+    async copyimg() { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot })]); toast('Imagem copiada. Agora cole no story.'); } catch { toast('Não consegui copiar. Use Baixar.'); } },
+    saveimg() { const a = document.createElement('a'); a.href = URL.createObjectURL(shot); a.download = shot.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); },
     party() { $('#party').close(); }, rk(b) { S.rk = b.dataset.v; render(); },
     async copyacc() { try { await navigator.clipboard.writeText(invite(S.given)); toast('Mensagem copiada.'); } catch { getSelection().selectAllChildren($('.given pre')); toast('Texto selecionado. Copie com Ctrl+C.'); } },
     closeacc() { S.given = null; render(); },
@@ -402,6 +437,7 @@
   document.addEventListener('change', e => {
     const t = e.target, q = t.dataset, good = (min, max) => { const v = L.num(t.value), ok = !t.value.trim() || (v != null && v >= min && v <= max); t.setAttribute('aria-invalid', !ok); if (!ok) toast(`Use um número entre ${br(min)} e ${br(max)}.`); return ok ? { v } : null; };
     if (q.day) { const r = good(...LIMIT[q.day]); if (r) change(d => { if (r.v == null) delete d[q.day]; else d[q.day] = r.v; }); }
+    else if ('mins' in q) { const r = good(1, 300); if (r) { change(d => { if (r.v == null) delete d.minutes; else d.minutes = Math.max(1, Math.round(r.v)); }); t.value = burned().min; drawShare().catch(console.error); } }
     else if (q.set) { const r = good(0, q.set === 'kg' ? 600 : 999); if (r) change(d => { const s = sessionOf(d); d.session = s.id; const a = (d.sets ||= {})[s.exercises[+q.i].name] ||= []; for (let k = 0; k <= +q.j; k++) a[k] ||= {}; if (r.v == null) delete a[+q.j][q.set]; else a[+q.j][q.set] = r.v; }); }
     else if (q.pain) change(d => { (d.pain ||= {})[q.pain] = +t.value; });
     else if ('notes' in q) change(d => { d.notes = t.value; });

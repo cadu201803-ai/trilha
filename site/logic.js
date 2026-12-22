@@ -130,5 +130,23 @@
     if (p.plan.advice && p.goal_weight < p.start_weight && w[2].n >= 3 && w[0].avg >= w[2].avg - 0.1) return { text: 'Seu peso não caiu nas últimas 2 semanas. Seu plano sugere 150 kcal a menos ou 2.000 passos a mais por dia.' };
     return { text: rate >= 0 ? `Média da última semana: ${rate.toFixed(1).replace('.', ',')}% mais leve que a anterior.` : 'A média subiu um pouco na última semana. Variações assim são normais.' };
   }
-  root.Logic = { parse, add, diff, dow, monday, today, num, start, weekOf, phaseOf, scheduled, perWeek, setsFor, rirFor, fraction, activeHabits, dayXP, level, weekAvg, stats, lastTime, advice, trend, MIN_FRAC, filled, flameOf, FLAMES, leagueOf, LEAGUES, UP, DOWN };
+  // Número do treino na trilha. Fora do período da trilha, conta todos e não mostra o total.
+  function workoutNo(p, days, date) {
+    const a = start(p), end = add(a, p.weeks * 7), inside = date >= a && date < end;
+    const n = Object.keys(days).filter(k => k <= date && (!inside || k >= a) && (days[k].frac || 0) >= MIN_FRAC).length;
+    return { n, total: inside ? Math.max(n, perWeek(p) * p.weeks) : null };
+  }
+  // Gasto estimado: MET × peso × horas. Musculação 3,5 MET e cardio moderado 5 MET. Exercício pulado não gasta.
+  function burn(p, sess, d, week, kg) {
+    let lift = 8, cardio = 0; // 8 min de aquecimento
+    sess.exercises.forEach((ex, i) => {
+      if (d.skip?.[ex.name]) return;
+      const done = (d.sets?.[ex.name] || []).slice(0, setsFor(p, ex, i, week)).filter(s => s?.ok); if (!done.length) return;
+      if (/min/.test(ex.reps)) cardio += done.reduce((t, s) => t + (s.reps || +(ex.reps.match(/\d+/g) || [0]).at(-1)), 0);
+      else lift += 1 + done.length * ((/lado/.test(ex.reps) ? 60 : 40) + (ex.rest || 0)) / 60;
+    });
+    const min = d.minutes || Math.round(lift + cardio), c = Math.min(cardio, min);
+    return { min, kcal: Math.round(((min - c) * 3.5 + c * 5) / 60 * kg) };
+  }
+  root.Logic = { workoutNo, burn, parse, add, diff, dow, monday, today, num, start, weekOf, phaseOf, scheduled, perWeek, setsFor, rirFor, fraction, activeHabits, dayXP, level, weekAvg, stats, lastTime, advice, trend, MIN_FRAC, filled, flameOf, FLAMES, leagueOf, LEAGUES, UP, DOWN };
 })(typeof window === 'undefined' ? globalThis : window);
